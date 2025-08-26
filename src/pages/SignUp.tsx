@@ -29,18 +29,23 @@ export default function SignUp() {
   });
 
   const onSubmit = async (data: FormData) => {
-    try {
-      setError('');
-      await signUp(data.email, data.password, data.firstName, data.lastName);
-      navigate('/anmelden');
-    } catch (error: any) {
-      if (error?.code === 'user_already_exists') {
-        setError('Diese E-Mail-Adresse ist bereits registriert. Bitte melden Sie sich an oder verwenden Sie eine andere E-Mail-Adresse.');
-      } else {
-        setError('Bei der Registrierung ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.');
-      }
+  try {
+    setError('');
+    await signUp(data.email, data.password, data.firstName, data.lastName);
+
+    // Wenn E-Mail-Bestätigung aktiv ist, evtl. Hinweis anzeigen,
+    // sonst direkt weiter zur Anmeldung:
+    navigate('/anmelden');
+  } catch (err: any) {
+    if (err?.code === 'user_already_exists') {
+      setError('Diese E-Mail-Adresse ist bereits registriert. Bitte melden Sie sich an oder verwenden Sie eine andere E-Mail-Adresse.');
+    } else if (typeof err?.message === 'string') {
+      setError(err.message); // konkrete Supabase-Fehlermeldung
+    } else {
+      setError('Bei der Registrierung ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.');
     }
-  };
+  }
+};
 
   return (
     <div className="min-h-screen bg-gray-100 flex items-center justify-center">

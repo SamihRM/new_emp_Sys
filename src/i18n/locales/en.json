@@ -51,6 +51,7 @@
       "cancel": "Cancel",
       "Task": "Task",
       "task description" : "Task Description",
+      "activeShift": "Active shift",
       "Checked in since" : "Checked in since",
       "ExportToExcel ": "Export to Excel"
     },

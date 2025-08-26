@@ -6,11 +6,17 @@ import SignUp from './pages/SignUp';
 import AdminDashboard from './pages/admin/Dashboard';
 import EmployeeDashboard from './pages/employee/Dashboard';
 import ProtectedRoute from './components/ProtectedRoute';
+import LanguageSelector from './components/LanguageSelector';
 
 function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        {/* Fester Button oben rechts */}
+        <div className="fixed top-4 right-4 z-50">
+          <LanguageSelector />
+        </div>
+
         <Routes>
           <Route path="/anmelden" element={<SignIn />} />
           <Route path="/registrieren" element={<SignUp />} />

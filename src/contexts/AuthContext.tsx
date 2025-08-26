@@ -1,10 +1,12 @@
+/* eslint-disable react-refresh/only-export-components */
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import type { Session } from '@supabase/supabase-js';
 import type { Profile } from '../types/database';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 
 interface AuthContextType {
-  user: Profile | null;
+  user: Profile | null;        // bleibt für dich "user" = Profile
   loading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, firstName: string, lastName: string) => Promise<void>;
@@ -14,87 +16,105 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function useAuth() {
-  const context = useContext(AuthContext);
-  if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within an AuthProvider');
+  return ctx;
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<Profile | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<Profile | null>(null); // dein Profil
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
-  const fetchProfile = async (userId: string) => {
-    try {
+  // 1) Session initialisieren + Listener
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session ?? null);
+      setLoading(false);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, sess) => {
+      setSession(sess);
+      if (!sess) setUser(null);
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  // 2) Profil laden, wenn Session vorhanden
+  const uid = session?.user?.id; // stabile Abhängigkeit
+  useEffect(() => {
+    const loadProfile = async () => {
+      if (!uid) return;
       const { data: profile, error } = await supabase
         .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
+        .select('id, first_name, last_name, role, hourly_wage, created_at')
+        .eq('id', uid)
+        .maybeSingle(); // vermeidet 406 bei "0 rows"
 
-      if (error) throw error;
-
-      setUser(profile);
-      return profile;
-    } catch (error) {
-      console.error('Error in fetchProfile:', error);
-      setUser(null);
-      return null;
-    }
-  };
+      if (error) {
+        console.error('Error in fetchProfile:', error);
+        setUser(null);
+        return;
+      }
+      setUser(profile ?? null);
+    };
+    loadProfile();
+  }, [uid]);
 
   const signUp = async (email: string, password: string, firstName: string, lastName: string) => {
     setLoading(true);
     try {
-      // Sign up the user with Supabase
-      const { data, error: signUpError } = await supabase.auth.signUp({
-        email,
-        password,
+      const emailClean = email
+        .normalize('NFKC')
+        .trim()
+        .toLowerCase()
+        .replace(/\u200E|\u200F|\u202A|\u202B|\u202C|\u202D|\u202E/g, ''); // versteckte RTL-Zeichen entfernen
+
+      const { error } = await supabase.auth.signUp({
+        email: emailClean,
+        password: password, // ggf. .trim()
         options: {
-          data: { first_name: firstName, last_name: lastName },
+          data: { first_name: firstName.trim(), last_name: lastName.trim() },
+          // emailRedirectTo: 'http://localhost:5173/anmelden' // optional
         },
       });
-  
-      if (signUpError) throw signUpError;
-  
-      // Insert the profile into the profiles table
-      if (data.user) {
-        const { error: profileError } = await supabase
-          .from('profiles')
-          .insert([{
-            id: data.user.id, // Use the user's ID from Supabase
-            first_name: firstName,
-            last_name: lastName,
-            role: 'employee', // Default role for new sign-ups
-          }]);
-  
-        if (profileError) throw profileError;
-  
-        // Redirect to the login page after successful sign-up
-        navigate('/anmelden');
-      } else {
-        console.error('Sign-up succeeded, but no user returned:', data);
+
+      if (error) {
+        if (error.message?.toLowerCase().includes('user already registered')) {
+          // getypte Error-Instanz mit Code (ohne ts-ignore/any)
+          const err = Object.assign(new Error('user_already_exists'), {
+            code: 'user_already_exists' as const,
+          });
+          throw err;
+        }
+        throw error;
       }
-    } catch (error) {
-      console.error('Error during sign-up:', error);
-      throw error; // Handle the error in the sign-up form
+
+      // Kein Insert/Upsert in public.profiles! Trigger legt Profil an.
+      return;
     } finally {
       setLoading(false);
     }
   };
+
   const signIn = async (email: string, password: string) => {
     setLoading(true);
     try {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
 
-      const profile = await fetchProfile(data.user.id);
-      if (profile) {
-        const targetPath = profile.role === 'admin' ? '/admin' : '/mitarbeiter';
-        navigate(targetPath);
-      }
+      // warte darauf, dass onAuthStateChange session setzt
+      const { data: s } = await supabase.auth.getSession();
+      const id = s.session?.user.id ?? data.user.id;
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('id, role')
+        .eq('id', id)
+        .maybeSingle(); // null möglich
+
+      const targetPath = profile?.role === 'admin' ? '/admin' : '/mitarbeiter';
+      navigate(targetPath);
     } finally {
       setLoading(false);
     }
@@ -103,9 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = async () => {
     setLoading(true);
     try {
-      const { error } = await supabase.auth.signOut();
-      if (error) throw error;
-
+      await supabase.auth.signOut();
       setUser(null);
       navigate('/anmelden');
     } finally {

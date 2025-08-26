@@ -49,6 +49,7 @@
       "save": "Speichern",
       "cancel": "Abbrechen",
       "Task": "Aufgabe",
+      "activeShift": "Aktive Schicht",
       "task description" : "Aufgabenbeschreibung",
       "Checked in since" : "Eingecheckt seit",
       "ExportToExcel " : "Nach Excel exportieren"

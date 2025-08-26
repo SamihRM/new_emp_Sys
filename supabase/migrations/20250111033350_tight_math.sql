@@ -141,6 +141,22 @@ TO authenticated
 USING ((profile_id = auth.uid()) OR is_admin(auth.uid()))
 WITH CHECK ((profile_id = auth.uid()) OR is_admin(auth.uid()));
 
+-- Employees can INSERT their own attendance record (check-in)
+create policy "user_can_insert_own_attendance"
+on attendance_records
+for insert
+to authenticated
+with check (profile_id = auth.uid());
+
+-- Employees can UPDATE their own attendance record (check-out)
+-- You already had a broader update policy, but this is clearer:
+create policy "user_can_update_own_attendance"
+on attendance_records
+for update
+to authenticated
+using (profile_id = auth.uid())
+with check (profile_id = auth.uid());
+
 -- ============================
 -- 5. Add Unique Constraint
 -- ============================
@@ -169,7 +185,7 @@ BEGIN
   INSERT INTO auth.users (id, email, encrypted_password, email_confirmed_at, role)
   VALUES (
     gen_random_uuid(),
-    'admin@example.de',
+    'samih0097b@gmail.com',
     crypt('Admin123', gen_salt('bf')),
     now(),
     'authenticated'
@@ -205,5 +221,83 @@ END $$;
 --SELECT create_initial_admin();
 UPDATE profiles
 SET role = 'admin'
-WHERE id = (SELECT id FROM auth.users WHERE email = 'admin@example.de');
-SELECT * FROM profiles WHERE id = (SELECT id FROM auth.users WHERE email = 'admin@example.de');
+WHERE id = (SELECT id FROM auth.users WHERE email = 'samih0097b@gmail.com');
+SELECT * FROM profiles WHERE id = (SELECT id FROM auth.users WHERE email = 'samih0097b@gmail.com');
+
+-- ============================================
+-- 9) CLEAN UP: close duplicate open shifts now
+--    (keeps only the newest open shift per user)
+-- ============================================
+WITH ranked AS (
+  SELECT
+    id,
+    profile_id,
+    check_in,
+    ROW_NUMBER() OVER (PARTITION BY profile_id ORDER BY check_in DESC) AS rn
+  FROM public.attendance_records
+  WHERE check_out IS NULL
+)
+UPDATE public.attendance_records ar
+SET check_out = NOW()
+FROM ranked r
+WHERE ar.id = r.id
+  AND r.rn > 1;
+
+-- Optional: sanity check (should return 0 rows)
+-- SELECT profile_id, COUNT(*) AS open_shifts
+-- FROM public.attendance_records
+-- WHERE check_out IS NULL
+-- GROUP BY profile_id
+-- HAVING COUNT(*) > 1;
+
+
+-- ============================================
+-- 10) PREVENT FUTURE DUPLICATES AT DB LEVEL
+--     (at most ONE open shift per profile)
+-- ============================================
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_open_shift_per_profile
+ON public.attendance_records(profile_id)
+WHERE check_out IS NULL;
+
+
+-- ============================================
+-- 11) (OPTIONAL) FRIENDLY ERROR MESSAGE ON INSERT
+--     If you prefer a readable error before violating the unique index
+-- ============================================
+CREATE OR REPLACE FUNCTION public.assert_no_open_shift()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM public.attendance_records
+    WHERE profile_id = NEW.profile_id
+      AND check_out IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Open shift already exists for this user. Please check out first.'
+      USING ERRCODE = '23514';  -- check_violation
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- Attach trigger only once (ignore error if it already exists)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger WHERE tgname = 'trg_assert_no_open_shift'
+  ) THEN
+    CREATE TRIGGER trg_assert_no_open_shift
+    BEFORE INSERT ON public.attendance_records
+    FOR EACH ROW
+    EXECUTE FUNCTION public.assert_no_open_shift();
+  END IF;
+END $$;
+
+
+-- ============================================
+-- 12) PERFORMANCE: helpful index for history queries
+-- ============================================
+CREATE INDEX IF NOT EXISTS idx_attendance_profile_checkin
+  ON public.attendance_records(profile_id, check_in DESC);
