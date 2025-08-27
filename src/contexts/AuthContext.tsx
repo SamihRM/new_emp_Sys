@@ -98,27 +98,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signIn = async (email: string, password: string) => {
-    setLoading(true);
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-
-      // warte darauf, dass onAuthStateChange session setzt
-      const { data: s } = await supabase.auth.getSession();
-      const id = s.session?.user.id ?? data.user.id;
-
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('id, role')
-        .eq('id', id)
-        .maybeSingle(); // null möglich
-
-      const targetPath = profile?.role === 'admin' ? '/admin' : '/mitarbeiter';
-      navigate(targetPath);
-    } finally {
-      setLoading(false);
+  setLoading(true);
+  try {
+    // 1) anmelden
+    const { data: signInData, error: signInErr } =
+      await supabase.auth.signInWithPassword({ email, password });
+    if (signInErr) {
+      console.error('auth.signInError:', signInErr);
+      // hier könntest du eine UI-Fehlermeldung setzen
+      return;
     }
-  };
+
+    // 2) user-id
+    const { data: s } = await supabase.auth.getSession();
+    const id = s.session?.user.id ?? signInData.user.id;
+
+    // 3) Profil laden
+    const { data: profile, error: profErr } = await supabase
+      .from('profiles')
+      .select('id, role, first_name, last_name')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (profErr) {
+      console.error('fetch profile error:', profErr);
+      // optional: UI-Fehlermeldung
+    }
+
+    if (!profile) {
+      // Fallback: Wenn (noch) kein Profil gefunden wird,
+      // route wenigstens zum Mitarbeiter-Dashboard
+      console.warn('No profile row found; routing to /mitarbeiter');
+      navigate('/mitarbeiter');
+      return;
+    }
+
+    // 4) Route nach Rolle
+    const targetPath = profile.role === 'admin' ? '/admin' : '/mitarbeiter';
+    navigate(targetPath);
+  } finally {
+    setLoading(false);
+  }
+};
 
   const signOut = async () => {
     setLoading(true);
